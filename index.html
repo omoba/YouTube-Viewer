@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>YouTube Resume Player</title>
+
+<style>
+body{
+    font-family: Arial;
+    background:#111;
+    color:white;
+    margin:0;
+    padding:20px;
+}
+
+#mainPage{
+    display:block;
+}
+
+#playerPage{
+    display:none;
+    text-align:center;
+}
+
+#player{
+    margin:30px auto;
+}
+
+.playlist-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
+    gap:20px;
+    max-width:1400px;
+    margin:30px auto;
+}
+
+.playlist-tile{
+    background:#222;
+    border-radius:8px;
+    cursor:pointer;
+    transition:background 0.3s;
+    overflow:hidden;
+}
+
+.playlist-tile:hover{
+    background:#333;
+}
+
+.playlist-tile img{
+    width:100%;
+    height:140px;
+    object-fit:cover;
+}
+
+.playlist-tile h3{
+    margin:10px 10px 5px 10px;
+    font-size:14px;
+}
+
+.playlist-tile p{
+    margin:0 10px 10px 10px;
+    font-size:12px;
+    color:#aaa;
+}
+
+.tile-actions{
+    display:flex;
+    gap:5px;
+    padding:5px 10px 10px 10px;
+}
+
+.tile-actions button{
+    flex:1;
+    padding:5px;
+    font-size:11px;
+    border:none;
+    border-radius:3px;
+    cursor:pointer;
+}
+
+.edit-btn{background:#555;color:white;}
+.delete-btn{background:#c00;color:white;}
+
+.add-btn{
+    padding:12px 24px;
+    background:#c00;
+    color:white;
+    border:none;
+    border-radius:5px;
+    cursor:pointer;
+    font-size:16px;
+}
+
+.back-btn{
+    padding:10px 20px;
+    background:#555;
+    color:white;
+    border:none;
+    border-radius:5px;
+    cursor:pointer;
+    margin:20px;
+}
+
+input,button{
+    padding:10px;
+    margin:5px;
+}
+
+#status{
+    margin-top:10px;
+    color:#aaa;
+    text-align:center;
+}
+</style>
+</head>
+
+<body>
+
+<div id="mainPage">
+    <h1 style="text-align:center;">My Playlists</h1>
+    <div style="text-align:center;">
+        <button class="add-btn" onclick="addPlaylist()">+ Add Playlist/Video</button>
+    </div>
+    <div class="playlist-grid" id="playlistGrid"></div>
+</div>
+
+<div id="playerPage">
+    <button class="back-btn" onclick="showMainPage()">← Back to Playlists</button>
+    <h2 id="playlistTitle"></h2>
+    <div id="player"></div>
+    <div id="status"></div>
+</div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+
+<script>
+
+let player;
+let saveInterval;
+let currentPlaylistKey = null;
+
+async function addPlaylist(){
+    const url = prompt("Enter YouTube playlist or video URL:");
+    if(!url) return;
+    
+    const playlistId = extractPlaylistID(url);
+    const videoId = extractVideoID(url);
+    
+    if(!playlistId && !videoId){
+        alert("Invalid YouTube URL");
+        return;
+    }
+    
+    const playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+    const key = Date.now();
+    playlists.push({
+        url, 
+        key,
+        playlistId,
+        videoId
+    });
+    localStorage.setItem("playlists", JSON.stringify(playlists));
+    renderPlaylists();
+    fetchPlaylistTitle(key, playlistId, videoId);
+}
+
+function renderPlaylists(){
+    const playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+    const grid = document.getElementById("playlistGrid");
+    grid.innerHTML = playlists.map(p => {
+        const videoId = extractVideoID(p.url) || p.playlistId;
+        const thumb = p.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        const title = p.title || "Playlist";
+        const author = p.author || "";
+        return `<div class="playlist-tile">
+            <img src="${thumb}" onclick="openPlaylist(${p.key})" onerror="this.src='https://i.ytimg.com/vi/${videoId}/mqdefault.jpg'">
+            <h3 onclick="openPlaylist(${p.key})">${title}</h3>
+            ${author ? `<p onclick="openPlaylist(${p.key})">${author}</p>` : ''}
+            <div class="tile-actions">
+                <button class="edit-btn" onclick="editPlaylist(${p.key})">Edit</button>
+                <button class="delete-btn" onclick="deletePlaylist(${p.key})">Delete</button>
+            </div>
+        </div>`;
+    }).join("");
+    
+    playlists.forEach(p => {
+        if(!p.title) fetchPlaylistTitle(p.key, p.playlistId, p.videoId);
+    });
+}
+
+async function fetchPlaylistTitle(key, playlistId, videoId){
+    try{
+        const url = playlistId 
+            ? `https://noembed.com/embed?url=https://www.youtube.com/playlist?list=${playlistId}`
+            : `https://noembed.com/embed?url=https://www.youtube.com/watch?v=${videoId}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        console.log('Fetched data:', data);
+        
+        const playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+        const playlist = playlists.find(p => p.key === key);
+        if(playlist){
+            if(data.title) playlist.title = data.title;
+            if(data.author_name) playlist.author = data.author_name;
+            if(data.thumbnail_url) playlist.thumbnail = data.thumbnail_url;
+            localStorage.setItem("playlists", JSON.stringify(playlists));
+            console.log('Updated playlist:', playlist);
+            renderPlaylists();
+        }
+    }catch(e){console.log('Error:', e)}
+}
+
+function editPlaylist(key){
+    const playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+    const playlist = playlists.find(p => p.key === key);
+    if(!playlist) return;
+    
+    const newTitle = prompt("Edit title:", playlist.title || "Playlist");
+    if(newTitle !== null){
+        playlist.title = newTitle;
+        const newAuthor = prompt("Edit channel name:", playlist.author || "");
+        if(newAuthor !== null) playlist.author = newAuthor;
+        localStorage.setItem("playlists", JSON.stringify(playlists));
+        renderPlaylists();
+    }
+}
+
+function deletePlaylist(key){
+    if(!confirm("Delete this playlist?")) return;
+    let playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+    playlists = playlists.filter(p => p.key !== key);
+    localStorage.setItem("playlists", JSON.stringify(playlists));
+    localStorage.removeItem(`progress_${key}`);
+    renderPlaylists();
+}
+
+function openPlaylist(key){
+    const playlists = JSON.parse(localStorage.getItem("playlists") || "[]");
+    const playlist = playlists.find(p => p.key === key);
+    if(!playlist) return;
+    
+    currentPlaylistKey = key;
+    document.getElementById("playlistTitle").innerText = playlist.title || "Playlist";
+    document.getElementById("mainPage").style.display = "none";
+    document.getElementById("playerPage").style.display = "block";
+    
+    loadVideo(playlist.url);
+}
+
+function showMainPage(){
+    document.getElementById("mainPage").style.display = "block";
+    document.getElementById("playerPage").style.display = "none";
+    currentPlaylistKey = null;
+}
+
+function extractVideoID(url){
+    let regExp = /v=([^&]+)/;
+    let match = url.match(regExp);
+    return match ? match[1] : null;
+}
+
+function extractPlaylistID(url){
+    let regExp = /list=([^&]+)/;
+    let match = url.match(regExp);
+    return match ? match[1] : null;
+}
+
+function loadVideo(url){
+    const playlistId = extractPlaylistID(url);
+    const videoId = extractVideoID(url);
+    
+    if(player){
+        if(playlistId){
+            player.loadPlaylist({list: playlistId});
+        }else{
+            player.loadVideoById(videoId);
+        }
+        
+        const saved = JSON.parse(localStorage.getItem(`progress_${currentPlaylistKey}`));
+        if(saved){
+            setTimeout(()=>{
+                if(saved.playlistIndex != null && saved.playlistIndex >= 0){
+                    player.playVideoAt(saved.playlistIndex);
+                }
+                setTimeout(()=>{
+                    player.seekTo(saved.time, true);
+                }, 500);
+            }, 1500);
+        }
+    }
+}
+
+function onYouTubeIframeAPIReady(){
+
+    player = new YT.Player('player', {
+        height: '720',
+        width: '1280',
+        playerVars:{
+            rel:0
+        },
+        events:{
+            'onReady':onPlayerReady
+        }
+    });
+
+}
+
+function onPlayerReady(){
+    renderPlaylists();
+    startTracking();
+}
+
+function startTracking(){
+    saveInterval = setInterval(()=>{
+        if(!player || player.getPlayerState()!==1 || !currentPlaylistKey) return;
+        
+        const data = {
+            time: player.getCurrentTime(),
+            playlistIndex: player.getPlaylistIndex(),
+            videoId: player.getVideoData().video_id
+        }
+        
+        localStorage.setItem(`progress_${currentPlaylistKey}`, JSON.stringify(data));
+    }, 2000);
+}
+
+</script>
+
+</body>
+</html>
